@@ -1,5 +1,5 @@
 /**
- * Hybrid post-quantum mandate signatures persisted in real MySQL/MariaDB (migration 0005).
+ * Hybrid post-quantum mandate signatures persisted in real MySQL/MariaDB (migration 0004).
  * Opt-in like the other SQL suites: set TPA_TEST_DATABASE_URL to a disposable schema.
  * Keys are generated in memory per run (dev/test only).
  */
@@ -50,7 +50,7 @@ async function authorized(service: TpaService) {
 }
 const consume = (service: TpaService, intentId: string) => service.consume(ctx, { intentId, consent: true, checkout: CHECKOUT });
 
-describe.skipIf(!DATABASE_URL)("Hybrid PQ mandate signatures in real SQL (migration 0005)", () => {
+describe.skipIf(!DATABASE_URL)("Hybrid PQ mandate signatures in real SQL (migration 0004)", () => {
   beforeAll(async () => { pool = mysql.createPool({ uri: DATABASE_URL!, connectionLimit: 4 }); });
   afterAll(async () => { await pool?.end(); });
   beforeEach(async () => {

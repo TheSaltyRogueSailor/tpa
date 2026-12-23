@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import type mysql from "mysql2/promise";
 
-const MIGRATIONS = ["0000_tpa_standalone.sql", "0001_tpa_mandate_hardening.sql", "0005_tpa_pq_hybrid_signatures.sql"];
+const MIGRATIONS = ["0000_tpa_standalone.sql", "0001_tpa_mandate_hardening.sql", "0004_tpa_pq_hybrid_signatures.sql"];
 
 /** Drops and recreates every tpa_* table from the shipped migrations. Disposable test schemas only. */
 export async function resetTpaSchema(pool: mysql.Pool) {
