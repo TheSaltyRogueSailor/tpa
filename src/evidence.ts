@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { and, desc, eq, inArray } from "drizzle-orm";
 import { TPA_TTL_SECONDS, canonicalTpaMandate, tpaMandateSchema } from "./domain.js";
 import type { TpaHostAdapter } from "./host/contracts.js";
-import { tpaAuditEvents, tpaChallengeBindings, tpaIntents, tpaMandateSignatures } from "./schema.js";
+import { tpaAuditEvents, tpaChallengeBindings, tpaIntents, tpaMandatePqSignatures, tpaMandateSignatures } from "./schema.js";
 import type { TpaIntentPublic } from "./store.js";
 
 /**
@@ -14,7 +14,11 @@ export class TpaEvidenceError extends Error {
   constructor(readonly kind: "unavailable" | "integrity") { super(kind); }
 }
 
-export type TpaStoredSignature = { intentId: string; userId: number; mandateHash: string; keyId: string; algorithm: string; signature: string; createdAtMs: number };
+export type TpaStoredSignature = {
+  intentId: string; userId: number; mandateHash: string; keyId: string; algorithm: string; signature: string; createdAtMs: number;
+  /** Hybrid post-quantum fields (migration 0004). Absent or null on legacy Ed25519-only records. */
+  sigVersion?: string | null; pqKeyId?: string | null; pqAlgorithm?: string | null; pqSignature?: string | null;
+};
 export type TpaChallengeBinding = { ceremonyId: string; userId: number; intentId: string; mandateHash: string; bindingNonce: string; challenge: string; createdAtMs: number };
 export type TpaAuditOutcome = "approved" | "refused" | "attempt";
 export type TpaAuditEvent = { userId: number | null; intentId: string | null; action: string; outcome: TpaAuditOutcome; reasonCode: string; mandateHash?: string | null; keyId?: string | null; atMs: number };
@@ -62,8 +66,14 @@ export function createTpaEvidenceStore(host: TpaHostAdapter) {
     }),
 
     saveSignature: (input: TpaStoredSignature & { transaction?: unknown }) => run(async () => {
-      const { transaction, ...signature } = input;
-      await (await connection(transaction)).insert(tpaMandateSignatures).values(signature);
+      const { transaction, sigVersion, pqKeyId, pqAlgorithm, pqSignature, ...signature } = input;
+      const hybrid = [sigVersion, pqKeyId, pqAlgorithm, pqSignature].some(value => value != null && value !== "");
+      if (hybrid && !(sigVersion && pqKeyId && pqAlgorithm && pqSignature)) throw new TpaEvidenceError("integrity");
+      const conn = await connection(transaction);
+      await conn.insert(tpaMandateSignatures).values(hybrid ? { ...signature, sigVersion } : signature);
+      // The PQ half is written in the same transaction as the classical half, so a
+      // hybrid signature is never stored with only one half.
+      if (hybrid) await conn.insert(tpaMandatePqSignatures).values({ intentId: signature.intentId, userId: signature.userId, sigVersion, pqKeyId, pqAlgorithm, pqSignature, createdAtMs: signature.createdAtMs });
     }),
 
     getSignatures: (input: { userId: number; intentIds: string[]; transaction?: unknown; forUpdate?: boolean }) => run(async (): Promise<Map<string, TpaStoredSignature>> => {
@@ -71,7 +81,20 @@ export function createTpaEvidenceStore(host: TpaHostAdapter) {
       if (ids.length === 0) return new Map();
       const query = (await connection(input.transaction)).select().from(tpaMandateSignatures).where(and(eq(tpaMandateSignatures.userId, input.userId), inArray(tpaMandateSignatures.intentId, ids)));
       const rows = input.forUpdate ? await query.for("update") : await query;
-      return new Map(rows.map((row: any) => [row.intentId, { ...row, userId: Number(row.userId), createdAtMs: Number(row.createdAtMs) }]));
+      if (rows.length === 0) return new Map();
+      const pqQuery = (await connection(input.transaction)).select().from(tpaMandatePqSignatures).where(and(eq(tpaMandatePqSignatures.userId, input.userId), inArray(tpaMandatePqSignatures.intentId, rows.map((row: any) => row.intentId))));
+      const pqRows = input.forUpdate ? await pqQuery.for("update") : await pqQuery;
+      const pqByIntent = new Map<string, any>(pqRows.map((row: any) => [row.intentId, row]));
+      return new Map(rows.map((row: any) => {
+        const pq = pqByIntent.get(row.intentId);
+        // Keep the marker even when the PQ row is gone, so a stripped PQ half is refused.
+        const marker = row.sigVersion ?? pq?.sigVersion ?? null;
+        return [row.intentId, {
+          ...row, userId: Number(row.userId), createdAtMs: Number(row.createdAtMs),
+          ...(marker != null ? { sigVersion: marker } : {}),
+          ...(pq ? { pqKeyId: pq.pqKeyId, pqAlgorithm: pq.pqAlgorithm, pqSignature: pq.pqSignature } : {}),
+        }];
+      }));
     }),
 
     saveChallengeBinding: (input: TpaChallengeBinding & { transaction?: unknown }) => run(async () => {

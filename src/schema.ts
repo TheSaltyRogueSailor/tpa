@@ -73,6 +73,22 @@ export const tpaMandateSignatures = mysqlTable("tpa_mandate_signatures", {
   algorithm: varchar("algorithm", { length: 16 }).notNull(),
   signature: varchar("signature", { length: 128 }).notNull(),
   createdAtMs: bigint("createdAtMs", { mode: "number" }).notNull(),
+  /** "hybrid-v1" when a PQ half exists in tpa_mandate_pq_signatures; null for legacy (migration 0004). */
+  sigVersion: varchar("sigVersion", { length: 16 }),
+});
+
+/**
+ * Hybrid post-quantum half of a mandate signature (migration 0004). One row per
+ * hybrid-signed intent; absence means a legacy Ed25519-only signature.
+ */
+export const tpaMandatePqSignatures = mysqlTable("tpa_mandate_pq_signatures", {
+  intentId: varchar("intentId", { length: 64 }).primaryKey(),
+  userId: bigint("userId", { mode: "number" }).notNull(),
+  sigVersion: varchar("sigVersion", { length: 16 }).notNull(),
+  pqKeyId: varchar("pqKeyId", { length: 64 }).notNull(),
+  pqAlgorithm: varchar("pqAlgorithm", { length: 16 }).notNull(),
+  pqSignature: varchar("pqSignature", { length: 8192 }).notNull(),
+  createdAtMs: bigint("createdAtMs", { mode: "number" }).notNull(),
 });
 
 /** Binds each authorization ceremony's WebAuthn challenge to a mandate: challenge = SHA-256(mandateHash || bindingNonce). */
@@ -104,4 +120,4 @@ export const tpaAuditEvents = mysqlTable("tpa_audit_events", {
   intentIndex: index("tpa_audit_intent_idx").on(table.intentId),
 }));
 
-export const tpaSchema = { tpaPrincipals, tpaCredentials, tpaIntents, tpaCeremonies, tpaMandateSignatures, tpaChallengeBindings, tpaAuditEvents };
+export const tpaSchema = { tpaPrincipals, tpaCredentials, tpaIntents, tpaCeremonies, tpaMandateSignatures, tpaMandatePqSignatures, tpaChallengeBindings, tpaAuditEvents };
